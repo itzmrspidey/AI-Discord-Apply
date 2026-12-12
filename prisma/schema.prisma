@@ -1,0 +1,61 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model NewsItem {
+  id               String      @id @default(cuid())
+  title            String
+  url              String      @unique
+  canonicalUrl     String
+  sourceName       String
+  sourceDomain     String
+  sourceType       String
+  publishedAt      DateTime?
+  discoveredAt     DateTime    @default(now())
+  summary          String?
+  whyTryIt         String?
+  section          String?
+  category         String?
+  score            Int         @default(0)
+  scoreReason      String?
+  isOfficialSource Boolean     @default(false)
+  contentHash      String
+  status           String      @default("DISCOVERED")
+  publishedIn      DigestItem[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([publishedAt])
+  @@index([status, score])
+  @@index([contentHash])
+  @@index([sourceDomain])
+}
+
+model Digest {
+  id          String       @id @default(cuid())
+  digestDate  DateTime     @unique
+  status      String        @default("CREATED")
+  itemCount   Int           @default(0)
+  content     String?
+  error       String?
+  publishedAt DateTime?
+  items       DigestItem[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model DigestItem {
+  digestId  String
+  newsItemId String
+  position  Int
+  digest    Digest  @relation(fields: [digestId], references: [id], onDelete: Cascade)
+  newsItem  NewsItem @relation(fields: [newsItemId], references: [id], onDelete: Cascade)
+
+  @@id([digestId, newsItemId])
+  @@unique([digestId, position])
+}
