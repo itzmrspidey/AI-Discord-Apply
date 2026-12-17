@@ -25,21 +25,25 @@
     "@prisma/client": "^6.3.1",
     "groq-sdk": "^0.13.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1",
-    "rss-parser": "^3.13.0"
+    "rss-parser": "^3.13.0",
+    "rxjs": "^7.8.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@nestjs/cli": "^10.4.9",
     "@nestjs/schematics": "^10.2.3",
     "@nestjs/testing": "^10.4.9",
     "@types/node": "^22.10.5",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "prettier": "^3.4.2",
     "prisma": "^6.3.1",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.76.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
   }
 }

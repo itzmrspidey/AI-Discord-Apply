@@ -2,6 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EditedItem } from '../curation/groq-editorial.service';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 @Injectable()
 export class DiscordPublisherService {
   private readonly logger = new Logger(DiscordPublisherService.name);
@@ -46,8 +50,11 @@ export class DiscordPublisherService {
         });
         if (response.ok) break;
         if (response.status === 429 && attempts < 3) {
-          const data = await response.json().catch(() => ({})) as any;
-          const delay = Math.max(1000, Number(data.retry_after || 1) * 1000);
+          const data: unknown = await response.json().catch(() => ({}));
+          const retryAfter = isRecord(data) ? data.retry_after : undefined;
+          const retryAfterSeconds =
+            typeof retryAfter === 'number' || typeof retryAfter === 'string' ? Number(retryAfter) : 1;
+          const delay = Math.max(1000, (Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : 1) * 1000);
           await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 10_000)));
           attempts++;
           continue;

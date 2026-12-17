@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurationService } from '../curation/curation.service';
 import { SourceAdaptersService } from '../sources/source-adapters.service';
@@ -17,6 +16,7 @@ export class DigestRunnerService {
   ) {}
 
   async run(trigger: 'manual' | 'scheduled') {
+    this.logger.log(`Starting ${trigger} digest run.`);
     if (this.running) return { status: 'skipped', reason: 'A digest run is already in progress' };
     this.running = true;
     const digestDate = this.startOfTodayIST();
