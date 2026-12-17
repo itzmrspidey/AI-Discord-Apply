@@ -23,6 +23,10 @@ export type EditedItem = {
   scoreReason: string;
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 @Injectable()
 export class GroqEditorialService {
   private readonly logger = new Logger(GroqEditorialService.name);
@@ -62,27 +66,41 @@ Include only material, genuinely useful announcements. A launch means a new prod
     });
     const raw = completion.choices[0]?.message?.content || '{"items":[]}';
     try {
-      const parsed = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw);
       const byId = new Map(candidates.map((c) => [c.id, c]));
       const seen = new Set<string>();
-      return (Array.isArray(parsed.items) ? parsed.items : [])
-        .filter((item: any) => item && byId.has(item.id) && !seen.has(item.id) && (
-          item.section === 'NEW_LAUNCH' || item.section === 'FEATURE_UPDATE'
-        ))
-        .map((item: any) => {
-          seen.add(item.id);
-          const candidate = byId.get(item.id)!;
-          return {
-            id: candidate.id,
-            section: item.section,
-            summary: this.safeText(item.summary, 260) || candidate.description.slice(0, 240) || candidate.title,
-            whyTryIt: this.safeText(item.whyTryIt, 180) || 'Review the original announcement to see whether it fits your workflow.',
-            score: Math.max(0, Math.min(100, Number(item.score) || candidate.score)),
-            scoreReason: this.safeText(item.scoreReason, 200) || candidate.scoreReason || 'Passed source and relevance filters.',
-          };
-        })
-        .filter((item: EditedItem) => item.score >= Number(this.config.get('MIN_SCORE', 65)))
-        .slice(0, maxItems);
+      const responseItems = isRecord(parsed) && Array.isArray(parsed.items) ? parsed.items : [];
+      const edited: EditedItem[] = [];
+      const minScore = Number(this.config.get('MIN_SCORE', 65));
+
+      for (const item of responseItems) {
+        if (
+          !isRecord(item) ||
+          typeof item.id !== 'string' ||
+          (item.section !== 'NEW_LAUNCH' && item.section !== 'FEATURE_UPDATE') ||
+          seen.has(item.id)
+        ) {
+          continue;
+        }
+        const candidate = byId.get(item.id);
+        if (!candidate) continue;
+
+        seen.add(item.id);
+        const score = Math.max(0, Math.min(100, Number(item.score) || candidate.score));
+        if (score < minScore) continue;
+        edited.push({
+          id: candidate.id,
+          section: item.section,
+          summary: this.safeText(item.summary, 260) || candidate.description.slice(0, 240) || candidate.title,
+          whyTryIt:
+            this.safeText(item.whyTryIt, 180) ||
+            'Review the original announcement to see whether it fits your workflow.',
+          score,
+          scoreReason:
+            this.safeText(item.scoreReason, 200) || candidate.scoreReason || 'Passed source and relevance filters.',
+        });
+      }
+      return edited.slice(0, maxItems);
     } catch (error) {
       this.logger.error(`Could not parse Groq response: ${String(error)}`);
       return [];
@@ -101,6 +119,12 @@ Include only material, genuinely useful announcements. A launch means a new prod
   }
 
   private safeText(value: unknown, max: number): string {
-    return typeof value === 'string' ? value.replace(/[\u0000-\u0008]/g, '').trim().slice(0, max) : '';
+    return typeof value === 'string'
+      ? Array.from(value)
+          .filter((character) => character.charCodeAt(0) > 0x08)
+          .join('')
+          .trim()
+          .slice(0, max)
+      : '';
   }
 }

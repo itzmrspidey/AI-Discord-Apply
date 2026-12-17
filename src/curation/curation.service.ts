@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import { NewsStatus } from './news-status';
 import { PrismaService } from '../prisma/prisma.service';
-import { Candidate, SourceAdaptersService } from '../sources/source-adapters.service';
+import { SourceAdaptersService } from '../sources/source-adapters.service';
 import { EditedItem, GroqEditorialService } from './groq-editorial.service';
 
 @Injectable()

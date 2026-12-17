@@ -15,6 +15,24 @@ export type Candidate = {
   isOfficialSource: boolean;
 };
 
+type GitHubRelease = {
+  draft?: unknown;
+  prerelease?: unknown;
+  name?: unknown;
+  tag_name?: unknown;
+  html_url?: unknown;
+  published_at?: unknown;
+  body?: unknown;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isGitHubRelease(value: unknown): value is GitHubRelease {
+  return isRecord(value);
+}
+
 type FeedConfig = { name: string; url: string; domain: string; category?: string };
 
 @Injectable()
@@ -107,19 +125,34 @@ export class SourceAdaptersService {
       if (token) headers.Authorization = `Bearer ${token}`;
       const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, { headers });
       if (!response.ok) throw new Error(`GitHub ${repo}: HTTP ${response.status}`);
-      const releases = await response.json() as any[];
-      return releases.filter((r) => !r.draft && !r.prerelease).map((r) => ({
-        title: `${repo}: ${r.name || r.tag_name}`,
-        url: String(r.html_url),
-        canonicalUrl: this.canonicalize(String(r.html_url)),
-        sourceName: `GitHub Releases (${repo})`,
-        sourceDomain: 'github.com',
-        sourceType: 'GITHUB_RELEASE' as const,
-        publishedAt: r.published_at ? new Date(r.published_at) : null,
-        description: this.stripHtml(String(r.body || '')).slice(0, 6000),
-        category: 'open-source',
-        isOfficialSource: true,
-      }));
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload)) throw new Error(`GitHub ${repo}: invalid releases response`);
+      return payload
+        .filter(isGitHubRelease)
+        .filter((release) => release.draft === false && release.prerelease === false)
+        .flatMap((release) => {
+          if (typeof release.html_url !== 'string') return [];
+          const releaseName =
+            typeof release.name === 'string' && release.name
+              ? release.name
+              : typeof release.tag_name === 'string'
+                ? release.tag_name
+                : 'Release';
+          const publishedAt =
+            typeof release.published_at === 'string' ? new Date(release.published_at) : null;
+          return [{
+            title: `${repo}: ${releaseName}`,
+            url: release.html_url,
+            canonicalUrl: this.canonicalize(release.html_url),
+            sourceName: `GitHub Releases (${repo})`,
+            sourceDomain: 'github.com',
+            sourceType: 'GITHUB_RELEASE' as const,
+            publishedAt: publishedAt && !Number.isNaN(publishedAt.getTime()) ? publishedAt : null,
+            description: this.stripHtml(typeof release.body === 'string' ? release.body : '').slice(0, 6000),
+            category: 'open-source',
+            isOfficialSource: true,
+          }];
+        });
     }));
     return results.flatMap((r) => {
       if (r.status === 'fulfilled') return r.value;

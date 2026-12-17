@@ -20,7 +20,7 @@ A local-first daily AI news digest that discovers official announcements and sel
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 20.19+, 22.13+, or 24+
 - A Windows PC that can be online at the scheduled run time, or another supported self-hosted runner
 - Groq API key: https://console.groq.com/keys
 - Discord channel webhook
