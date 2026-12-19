@@ -34,13 +34,22 @@ export class DiscordPublisherService {
     return lines.join('\n').trim();
   }
 
-  async publish(content: string): Promise<void> {
+  getChunks(content: string, limit = 1900): string[] {
+    return this.chunk(content, limit);
+  }
+
+  async publish(
+    content: string,
+    startChunkIndex = 0,
+    onChunkPublished?: (chunkIndex: number) => Promise<void>,
+  ): Promise<void> {
     if (!content.trim()) return;
     const webhook = this.config.get<string>('DISCORD_WEBHOOK_URL');
     if (!webhook) throw new Error('DISCORD_WEBHOOK_URL is not configured');
     // Discord webhook messages have a 2,000 character content limit.
     const chunks = this.chunk(content, 1900);
-    for (const chunk of chunks) {
+    for (let i = startChunkIndex; i < chunks.length; i++) {
+      const chunk = chunks[i];
       let attempts = 0;
       while (true) {
         const response = await fetch(`${webhook}?wait=true`, {
@@ -48,7 +57,12 @@ export class DiscordPublisherService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: chunk, allowed_mentions: { parse: [] } }),
         });
-        if (response.ok) break;
+        if (response.ok) {
+          if (onChunkPublished) {
+            await onChunkPublished(i);
+          }
+          break;
+        }
         if (response.status === 429 && attempts < 3) {
           const data: unknown = await response.json().catch(() => ({}));
           const retryAfter = isRecord(data) ? data.retry_after : undefined;
