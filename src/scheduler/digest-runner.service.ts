@@ -4,6 +4,10 @@ import { CurationService } from '../curation/curation.service';
 import { SourceAdaptersService } from '../sources/source-adapters.service';
 import { DiscordPublisherService } from '../delivery/discord-publisher.service';
 
+function isPrismaError(error: unknown): error is { code: string } {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string';
+}
+
 @Injectable()
 export class DigestRunnerService {
   private readonly logger = new Logger(DigestRunnerService.name);
@@ -20,18 +24,91 @@ export class DigestRunnerService {
     if (this.running) return { status: 'skipped', reason: 'A digest run is already in progress' };
     this.running = true;
     const digestDate = this.startOfTodayIST();
-    let digest = await this.prisma.digest.findUnique({ where: { digestDate } });
-    if (digest?.status === 'PUBLISHED') {
-      this.running = false;
-      return { status: 'skipped', reason: 'Digest already published for this IST date' };
-    }
-    if (!digest) {
-      digest = await this.prisma.digest.create({ data: { digestDate, status: 'RUNNING' } });
-    } else {
-      digest = await this.prisma.digest.update({ where: { id: digest.id }, data: { status: 'RUNNING', error: null } });
-    }
+    let digest: { id: string; status: string; digestDate: Date } | null = null;
 
     try {
+      const existing = await this.prisma.digest.findUnique({
+        where: { digestDate },
+        select: { id: true, status: true },
+      });
+      if (existing?.status === 'PUBLISHED') {
+        this.running = false;
+        return { status: 'skipped', reason: 'Digest already published for this IST date' };
+      }
+      if (existing?.status === 'RUNNING') {
+        this.running = false;
+        return { status: 'skipped', reason: 'A digest run is already in progress' };
+      }
+
+      const updateResult = await this.prisma.digest.updateMany({
+        where: {
+          digestDate,
+          status: { notIn: ['RUNNING', 'PUBLISHED'] },
+        },
+        data: {
+          status: 'RUNNING',
+          error: null,
+        },
+      });
+
+      if (updateResult.count > 0) {
+        digest = await this.prisma.digest.findUnique({
+          where: { digestDate },
+          select: { id: true, status: true, digestDate: true },
+        });
+      } else {
+        const current = await this.prisma.digest.findUnique({
+          where: { digestDate },
+          select: { id: true, status: true, digestDate: true },
+        });
+        if (current?.status === 'PUBLISHED') {
+          this.running = false;
+          return { status: 'skipped', reason: 'Digest already published for this IST date' };
+        }
+        if (current?.status === 'RUNNING') {
+          this.running = false;
+          return { status: 'skipped', reason: 'A digest run is already in progress' };
+        }
+
+        try {
+          digest = await this.prisma.digest.create({
+            data: { digestDate, status: 'RUNNING' },
+            select: { id: true, status: true, digestDate: true },
+          });
+        } catch (error: unknown) {
+          if (isPrismaError(error) && error.code === 'P2002') {
+            const raced = await this.prisma.digest.findUnique({
+              where: { digestDate },
+              select: { id: true, status: true, digestDate: true },
+            });
+            if (raced?.status === 'PUBLISHED') {
+              this.running = false;
+              return { status: 'skipped', reason: 'Digest already published for this IST date' };
+            }
+            if (raced?.status === 'RUNNING') {
+              this.running = false;
+              return { status: 'skipped', reason: 'A digest run is already in progress' };
+            }
+            if (raced) {
+              await this.prisma.digest.update({
+                where: { id: raced.id },
+                data: { status: 'RUNNING', error: null },
+              });
+              digest = raced;
+            } else {
+              throw error;
+            }
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      if (!digest) {
+        this.running = false;
+        return { status: 'skipped', reason: 'Could not acquire digest run claim' };
+      }
+
       const edited = await this.curation.curate();
       if (edited.length === 0) {
         await this.prisma.digest.update({
@@ -53,9 +130,10 @@ export class DigestRunnerService {
       ]));
       const content = this.publisher.format(edited, lookup);
       await this.publisher.publish(content);
+      const claimedDigestId = digest.id;
       await this.prisma.$transaction(async (tx) => {
         await tx.digest.update({
-          where: { id: digest!.id },
+          where: { id: claimedDigestId },
           data: {
             status: 'PUBLISHED',
             itemCount: edited.length,
@@ -74,10 +152,12 @@ export class DigestRunnerService {
       return { status: 'published', itemCount: edited.length };
     } catch (error) {
       this.logger.error(`Digest run failed: ${String(error)}`);
-      await this.prisma.digest.update({
-        where: { id: digest.id },
-        data: { status: 'FAILED', error: String(error).slice(0, 2000) },
-      }).catch(() => undefined);
+      if (digest) {
+        await this.prisma.digest.update({
+          where: { id: digest.id },
+          data: { status: 'FAILED', error: String(error).slice(0, 2000) },
+        }).catch(() => undefined);
+      }
       throw error;
     } finally {
       this.running = false;
