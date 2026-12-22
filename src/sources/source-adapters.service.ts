@@ -115,50 +115,84 @@ export class SourceAdaptersService {
     const repos = (this.config.get<string>('GITHUB_REPOS', '') || '')
       .split(',').map((s) => s.trim()).filter(Boolean);
     const token = this.config.get<string>('GITHUB_TOKEN', '');
-    const results = await Promise.allSettled(repos.map(async (repo) => {
-      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return [];
-      const headers: Record<string, string> = {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'AI-Daily-Bot/1.0',
-        'X-GitHub-Api-Version': '2022-11-28',
-      };
-      if (token) headers.Authorization = `Bearer ${token}`;
-      const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, { headers });
-      if (!response.ok) throw new Error(`GitHub ${repo}: HTTP ${response.status}`);
-      const payload: unknown = await response.json();
-      if (!Array.isArray(payload)) throw new Error(`GitHub ${repo}: invalid releases response`);
-      return payload
-        .filter(isGitHubRelease)
-        .filter((release) => release.draft === false && release.prerelease === false)
-        .flatMap((release) => {
-          if (typeof release.html_url !== 'string') return [];
-          const releaseName =
-            typeof release.name === 'string' && release.name
-              ? release.name
-              : typeof release.tag_name === 'string'
-                ? release.tag_name
-                : 'Release';
-          const publishedAt =
-            typeof release.published_at === 'string' ? new Date(release.published_at) : null;
-          return [{
-            title: `${repo}: ${releaseName}`,
-            url: release.html_url,
-            canonicalUrl: this.canonicalize(release.html_url),
-            sourceName: `GitHub Releases (${repo})`,
-            sourceDomain: 'github.com',
-            sourceType: 'GITHUB_RELEASE' as const,
-            publishedAt: publishedAt && !Number.isNaN(publishedAt.getTime()) ? publishedAt : null,
-            description: this.stripHtml(typeof release.body === 'string' ? release.body : '').slice(0, 6000),
-            category: 'open-source',
-            isOfficialSource: true,
-          }];
-        });
-    }));
-    return results.flatMap((r) => {
-      if (r.status === 'fulfilled') return r.value;
-      this.logger.warn(`GitHub release fetch failed: ${String(r.reason)}`);
-      return [];
-    });
+    const timeoutMs = Number(this.config.get<number>('GITHUB_TIMEOUT', 15000));
+    const concurrency = Number(this.config.get<number>('GITHUB_CONCURRENCY', 3));
+    const candidates: Candidate[] = [];
+
+    for (let i = 0; i < repos.length; i += concurrency) {
+      const batch = repos.slice(i, i + concurrency);
+      const batchResults = await Promise.allSettled(
+        batch.map(async (repo) => {
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+            this.logger.warn(`GitHub release fetch failed for ${repo}: invalid repository name format`);
+            return [];
+          }
+          const headers: Record<string, string> = {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'AI-Daily-Bot/1.0',
+            'X-GitHub-Api-Version': '2022-11-28',
+          };
+          if (token) headers.Authorization = `Bearer ${token}`;
+
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+              headers,
+              signal: controller.signal,
+            });
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status} ${response.statusText}`);
+            }
+            const payload: unknown = await response.json();
+            if (!Array.isArray(payload)) {
+              throw new Error('invalid releases response: expected array');
+            }
+            return payload
+              .filter(isGitHubRelease)
+              .filter((release) => release.draft === false && release.prerelease === false)
+              .flatMap((release) => {
+                if (typeof release.html_url !== 'string') return [];
+                const releaseName =
+                  typeof release.name === 'string' && release.name
+                    ? release.name
+                    : typeof release.tag_name === 'string'
+                      ? release.tag_name
+                      : 'Release';
+                const publishedAt =
+                  typeof release.published_at === 'string' ? new Date(release.published_at) : null;
+                return [{
+                  title: `${repo}: ${releaseName}`,
+                  url: release.html_url,
+                  canonicalUrl: this.canonicalize(release.html_url),
+                  sourceName: `GitHub Releases (${repo})`,
+                  sourceDomain: 'github.com',
+                  sourceType: 'GITHUB_RELEASE' as const,
+                  publishedAt: publishedAt && !Number.isNaN(publishedAt.getTime()) ? publishedAt : null,
+                  description: this.stripHtml(typeof release.body === 'string' ? release.body : '').slice(0, 6000),
+                  category: 'open-source',
+                  isOfficialSource: true,
+                }];
+              });
+          } catch (error: unknown) {
+            const errMessage = error instanceof Error ? error.message : String(error);
+            this.logger.warn(`GitHub release fetch failed for ${repo}: ${errMessage}`);
+            return [];
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        }),
+      );
+
+      for (const r of batchResults) {
+        if (r.status === 'fulfilled') {
+          candidates.push(...r.value);
+        } else {
+          this.logger.warn(`GitHub release batch fetch failed: ${String(r.reason)}`);
+        }
+      }
+    }
+    return candidates;
   }
 
   canonicalize(raw: string): string {
