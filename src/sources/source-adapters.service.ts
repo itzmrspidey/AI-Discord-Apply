@@ -165,7 +165,11 @@ export class SourceAdaptersService {
     try {
       const u = new URL(raw);
       u.hash = '';
-      ['utm_source','utm_medium','utm_campaign','utm_term','utm_content','ref','source'].forEach((k) => u.searchParams.delete(k));
+      const tracking = new Set(['fbclid', 'gclid', 'mc_cid', 'mc_eid', 'ref', 'source']);
+      // Always re-serialize the query, so links with and without tracking parameters are encoded alike.
+      u.search = new URLSearchParams(
+        [...u.searchParams].filter(([k]) => !k.toLowerCase().startsWith('utm_') && !tracking.has(k)),
+      ).toString();
       u.hostname = u.hostname.toLowerCase().replace(/^www\./, '');
       if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '');
       return u.toString();
