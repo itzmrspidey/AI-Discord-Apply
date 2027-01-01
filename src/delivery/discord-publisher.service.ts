@@ -73,15 +73,20 @@ export class DiscordPublisherService {
     for (const paragraph of content.split('\n\n')) {
       const next = current ? `${current}\n\n${paragraph}` : paragraph;
       if (next.length > limit && current) {
-        result.push(current);
+        if (current.trim()) result.push(current);
         current = paragraph;
       } else current = next;
       while (current.length > limit) {
-        result.push(current.slice(0, limit));
-        current = current.slice(limit);
+        // Prefer a line break, then a space; cut mid-word only when neither exists.
+        let cut = current.lastIndexOf('\n', limit);
+        if (cut <= 0) cut = current.lastIndexOf(' ', limit);
+        if (cut <= 0) cut = limit;
+        const head = current.slice(0, cut).trimEnd();
+        if (head) result.push(head);
+        current = current.slice(cut).trimStart();
       }
     }
-    if (current) result.push(current);
+    if (current.trim()) result.push(current);
     return result;
   }
 }
